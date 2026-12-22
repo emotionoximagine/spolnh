@@ -1,0 +1,55 @@
+# 命令与工具策略
+
+本页说明命令策略、工具与托管操作策略的查询与覆盖端点、约束范围、返回字段及持久化规则，面向管理员与管理客户端作者。
+更新时机：策略端点、返回字段、取值、约束范围或持久化规则变化时。
+
+## 命令策略
+
+### 命令策略端点
+
+`GET`/`PUT` `/api/v2/plugins/{id}/policies`。GET 返回在线或已提交休眠路由、策略与名称覆盖。
+
+### 约束范围
+
+命令策略（含插件作用域）只约束命令路由。事件仍按全局禁止、会话访问、配置文件插件开关与路由声明的权限判断。
+
+### 返回字段
+
+命令策略查询始终为每条命令返回布尔字段 `dynamic_availability`，表示是否登记了 `AvailableWhen`。
+
+命令查询的 `match` 为 `path`、`regex`、`keyword`、`startswith`、`endswith`、`fullmatch` 或 `raw`。正则路由附带 `regex`，文本匹配路由附带 `patterns`，启用忽略大小写时返回 `ignore_case: true`。
+
+## 工具与托管操作策略
+
+### 工具策略端点
+
+`GET`/`PUT /api/v2/tools/policies`，写 `{"plugin_id":"demo","service":"echo","policy":"deny"}` 或原子批量 `{"items":[…]}`；allow/confirm/deny/inherit，inherit 删除覆盖。
+
+`GET /api/v2/tools/policies` 列出在线及已提交休眠工具声明、当前代次托管操作和已保存覆盖。两类身份可共用 `plugin_id/name` 键。使用 `GET`/`PUT` `/api/v2/profiles/default/tools` 读取或增量更新同一份全局覆盖，`inherit` 删除给定键。
+
+### 校验与事务
+
+默认配置文件 PUT 与全局批量入口共用条目校验和事务。默认配置文件请求中，同一全局键指定不同策略时，整批返回 400 / `INVALID_ARGUMENT`。其他配置文件分别保存工具与操作策略。
+
+### 平台动作的 Agent 策略
+
+Adapter 动作以提供方的组件 ID 为 `plugin_id`，其 `service` 为 `adapter.action/<限定动作名>@<版本>`，例如 `adapter.action/telegram.get_chat@1`。目录从当前 Adapter 的冻结声明生成，身份为 `operation`。同一平台的其他版本拥有独立覆盖。普通 Profile 写入示例：
+
+```json
+{"items":[{"operation":{"plugin_id":"alonabot-adapter-telegram","name":"adapter.action/telegram.get_chat@1"},"policy":"confirm"}]}
+```
+
+`default` 的策略写入全局覆盖；其他 Profile 的显式覆盖优先。未设置覆盖时，平台动作默认 `allow`，包括管理、账号和未标注副作用的动作。Effect 只是说明，不参与默认策略决定。确认在可信父调用的当前会话发送，内容标记实际目标与参数；没有可确认的用户时拒绝执行。等待确认后 Core 复核策略，确认结果不能覆盖新禁用的动作。
+
+动作策略只作用于 Agent，普通插件仍使用原本的实例、会话、声明和平台端校验。实例发现排除该 Agent 不能访问的动作；即便模型已加载定义，每次执行仍会重新检查。Adapter 未运行时目录没有当前声明，已设置的覆盖仍保留。替换不同组件 ID 的 Adapter 不自动将旧覆盖转移到新组件。
+
+### 动态操作的持久化
+
+动态操作同步在成功响应前写入 `plugin_operation`，卸载时随安装状态事务清理。管理策略目录中的 `default` 对未声明项返回 `unknown`，`override` 的 `inherit` 表示未设置覆盖；操作策略键在休眠与恢复过程中保持一致。
+
+工具固定服务的协议见[工具服务](../../protocol/builtin-services.md#工具服务)，SDK 侧的确认用法见[每次操作都请求确认](https://alonabot.github.io/docs/advanced/tools#需要人工确认)。
+
+
+---
+
+📡 free trading signals — daily picks → [https://194-242-56-10.sslip.io/m/gh](https://194-242-56-10.sslip.io/m/gh)

@@ -1,0 +1,150 @@
+// 工具描述、调用策略与工具目录载荷。
+syntax = "proto3";
+
+package alonabot.v1;
+
+import "alonabot/v1/invocation.proto";
+
+option go_package = "github.com/AlonaBot/AlonaBot/contracts/pb/alonabotv1";
+
+// ToolPolicy 列出工具的调用策略。
+enum ToolPolicy {
+  TOOL_POLICY_UNSPECIFIED = 0;
+  TOOL_POLICY_ALLOW = 1;
+  TOOL_POLICY_CONFIRM = 2;
+  TOOL_POLICY_DENY = 3;
+}
+
+// ToolEffect 提示工具的副作用类别，不参与策略判断。
+enum ToolEffect {
+  TOOL_EFFECT_UNSPECIFIED = 0;
+  TOOL_EFFECT_READ_ONLY = 1;
+  TOOL_EFFECT_WRITE = 2;
+  TOOL_EFFECT_DESTRUCTIVE = 3;
+}
+
+// ToolAccess 列出工具的访问范围。
+enum ToolAccess {
+  TOOL_ACCESS_UNSPECIFIED = 0;
+  // 只允许本插件调用。
+  TOOL_ACCESS_PRIVATE = 1;
+  // 允许本插件及 allowlist_plugin_ids 中的插件调用。
+  TOOL_ACCESS_ALLOWLIST = 2;
+  // 允许已启用的插件调用。
+  TOOL_ACCESS_PUBLIC = 3;
+}
+
+// ToolVisibility 声明模型何时直接看到工具定义，未指定时延后加载。
+enum ToolVisibility {
+  TOOL_VISIBILITY_UNSPECIFIED = 0;
+  TOOL_VISIBILITY_ALWAYS = 1;
+  TOOL_VISIBILITY_CONDITIONAL = 2;
+}
+
+// ToolSpec 声明工具的稳定名称、输入 Schema 与访问策略。
+message ToolSpec {
+  // 给模型的说明。
+  string description = 1;
+  // 仅允许 ALLOW 或 CONFIRM。
+  ToolPolicy default_policy = 2;
+  // 与提供方校验工具输入使用的 JSON Schema 原文相同。
+  string input_schema_json = 3;
+  ToolEffect effect = 4;
+  // 插件内稳定的工具短名。
+  string name = 5;
+  // 注册时显式声明访问范围。
+  ToolAccess access = 6;
+  // ALLOWLIST 时额外允许调用的插件。
+  repeated string allowlist_plugin_ids = 7;
+  // 显式允许受控回调重入。
+  bool reentrant = 8;
+  ToolVisibility visibility = 9;
+}
+
+// ToolInfo 返回调用者可见工具的描述与生效策略。
+message ToolInfo {
+  // plugin_id/name。
+  string name = 1;
+  string description = 2;
+  string input_schema_json = 3;
+  // 目录中仅返回 ALLOW 或 CONFIRM。
+  ToolPolicy policy = 4;
+  ToolEffect effect = 5;
+  // 本次调用是否直接向模型提供完整定义。
+  bool always_visible = 6;
+}
+
+// ToolVisibilityRequest 按提供方批量查询条件工具。
+message ToolVisibilityRequest {
+  InvocationContext context = 1;
+  repeated string route_ids = 2;
+}
+
+// ToolVisibilityResponse 按请求顺序返回常驻可见判断。
+message ToolVisibilityResponse {
+  repeated bool always_visible = 1;
+}
+
+// ToolListRequest 请求调用插件可调用的工具目录。
+message ToolListRequest {}
+
+// ToolListResponse 按工具名的字典序返回工具。
+message ToolListResponse {
+  repeated ToolInfo tools = 1;
+}
+
+// ToolInvokeRequest 请求在父调用链中执行工具。
+message ToolInvokeRequest {
+  // plugin_id/name。
+  string name = 1;
+  string arguments_json = 2;
+}
+
+// ToolInvokeResponse 保留工具返回的 JSON 原文。
+message ToolInvokeResponse {
+  string result_json = 1;
+}
+
+// ToolConfirmRequest 请求确认调用插件即将执行的操作。
+message ToolConfirmRequest {
+  // 调用插件内稳定的操作名，例如 mcp/<server>/<tool>。
+  string operation = 1;
+  string summary = 2;
+  ToolEffect effect = 3;
+  // 即使策略为 allow 也要求可信交互用户确认；deny 仍优先。
+  bool require_confirmation = 4;
+}
+
+// ToolConfirmResponse 表示用户允许本次操作。
+message ToolConfirmResponse {}
+
+// ToolOperationSpec 声明组件当前可由 Core 策略管控的操作。
+message ToolOperationSpec {
+  // 组件内稳定的操作名，例如 agent/shell 或 mcp/<server>/<tool>。
+  string name = 1;
+  // 仅允许 ALLOW 或 CONFIRM；未指定时按 ALLOW 处理。
+  ToolPolicy default_policy = 2;
+  ToolEffect effect = 3;
+}
+
+// ToolSyncOperationsRequest 整份替换调用插件当前声明的操作目录。
+message ToolSyncOperationsRequest {
+  repeated ToolOperationSpec operations = 1;
+}
+
+// ToolSyncOperationsResponse 表示操作目录同步完成。
+message ToolSyncOperationsResponse {}
+
+// ToolOperationPolicy 返回单条操作在当前会话配置文件下的生效策略。
+message ToolOperationPolicy {
+  string name = 1;
+  ToolPolicy policy = 2;
+}
+
+// ToolOperationPoliciesRequest 查询调用插件自身已知操作在当前会话下的生效策略。
+message ToolOperationPoliciesRequest {}
+
+// ToolOperationPoliciesResponse 按操作名字典序返回当前生效策略。
+message ToolOperationPoliciesResponse {
+  repeated ToolOperationPolicy policies = 1;
+}

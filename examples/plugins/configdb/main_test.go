@@ -1,0 +1,50 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/AlonaBot/AlonaBot/plugintest"
+	"github.com/AlonaBot/AlonaBot/sdk/sqlitedb"
+)
+
+// TestConfigDB 运行示例命令并检查笔记写读、启动配置记录与开发库文件。
+func TestConfigDB(t *testing.T) {
+	p := New()
+	var ctx context.Context
+	p.OnReady(func(ready context.Context) error { ctx = context.WithoutCancel(ready); return nil })
+	h := plugintest.New(t).Plugin(p).Config(p, `{"greeting":"Configured hello"}`).Start()
+	user := plugintest.User{ID: "alice"}
+	for _, scenario := range []struct{ command, want string }{
+		{"/note hello Alice", "Hello, Alice"},
+		{`/note set lunch "noodle soup"`, "Saved lunch"},
+		{"/note get lunch", "lunch: noodle soup"},
+	} {
+		result := h.Text(plugintest.Private(user.ID), user, scenario.command)
+		result.RequireReply(t, scenario.want)
+		if len(result.Outcomes) != 1 {
+			t.Fatalf("%s = %+v", scenario.command, result)
+		}
+	}
+	db, err := sqlitedb.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var greeting string
+	if err := db.QueryRowContext(ctx, "SELECT value FROM configdb_startup WHERE key = ?", startupKey).Scan(&greeting); err != nil {
+		t.Fatal(err)
+	}
+	if greeting != "Configured hello" || p.Config().String("greeting") != greeting {
+		t.Fatalf("configured greeting = %q", greeting)
+	}
+	var sequence int
+	var name, path string
+	if err := db.QueryRowContext(ctx, "PRAGMA database_list").Scan(&sequence, &name, &path); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != "dev.sqlite" {
+		t.Fatalf("managed database = %q", path)
+	}
+}

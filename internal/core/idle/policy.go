@@ -1,0 +1,123 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+// Package idle 根据生效设置、已提交声明和活动快照判定插件的休眠准入与空闲期限。
+//
+// Controller 由 Core 生命周期循环串行调用；进程停止与唤醒仍由 supervisor 执行。
+// 路由判定只读已验证的描述，不启动插件，也不参与消息过滤和权限检查。
+package idle
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/AlonaBot/AlonaBot/contracts/manifest"
+	pb "github.com/AlonaBot/AlonaBot/contracts/pb/alonabotv1"
+	"github.com/AlonaBot/AlonaBot/internal/core/settings"
+)
+
+const (
+	// ReasonAlwaysOn 表示全局常驻模式关闭了自动休眠。
+	ReasonAlwaysOn = "always_on"
+	// ReasonManifestRequiresResident 表示组件声明或角色要求常驻。
+	ReasonManifestRequiresResident = "manifest_requires_resident"
+	// ReasonInProcess 表示开发组件不参与休眠。
+	ReasonInProcess = "in_process"
+	// ReasonPolicyNever 表示逐插件策略禁用了两种休眠。
+	ReasonPolicyNever = "policy_never"
+	// ReasonRouteRequiresResident 表示常驻路由阻止了自动休眠。
+	ReasonRouteRequiresResident = "route_requires_resident"
+	// ReasonRouteSnapshotUnavailable 表示没有可供唤醒的有效已提交路由快照，仅用于手动休眠。
+	ReasonRouteSnapshotUnavailable = "route_snapshot_unavailable"
+)
+
+// Suspension 保存管理员手动休眠的资格；全局 always_on 和常驻路由不影响资格，常驻路由逐条警告。
+type Suspension struct {
+	Eligible bool
+	Reason   string
+	Warnings []string
+}
+
+// Policy 保存原始覆盖、生效时长与当前准入原因，供决策和管理查询共享。
+// Suspension 以外的字段描述自动休眠。
+type Policy struct {
+	Policy          *string // nil 表示没有逐插件覆盖。
+	EffectivePolicy string
+	SleepCapable    bool
+	Eligible        bool
+	Reason          string
+	Warnings        []string
+	Suspension      Suspension
+}
+
+// Resolve 按固定原因顺序计算自动准入与手动休眠资格；显式时长仅放行自动准入中路由的常驻要求。
+func Resolve(s settings.Sleep, m *manifest.Manifest, independent bool, routes []*pb.RouteDescriptor) Policy {
+	p := Policy{SleepCapable: m.SleepCapable, EffectivePolicy: "never"}
+	if value, ok := s.Plugins[m.ID]; ok {
+		p.Policy = &value
+	}
+
+	// 1. 组件声明、运行方式和逐插件 never 对两种休眠都生效，通过后收集常驻路由警告。
+	switch {
+	case !m.SleepCapable || m.Role != manifest.RolePlugin && m.Role != manifest.RoleAgent:
+		p.Suspension.Reason = ReasonManifestRequiresResident
+	case !independent:
+		p.Suspension.Reason = ReasonInProcess
+	case p.Policy != nil && *p.Policy == "never":
+		p.Suspension.Reason = ReasonPolicyNever
+	default:
+		p.Suspension.Eligible = true
+		for _, route := range routes {
+			if reason := residentRoute(route); reason != "" {
+				p.Suspension.Warnings = append(p.Suspension.Warnings, fmt.Sprintf("route %s: %s may cause frequent wakeups", route.GetRouteId(), reason))
+			}
+		}
+	}
+
+	// 2. 自动休眠另受全局模式约束，没有逐插件时长时常驻路由也会拒绝。
+	switch {
+	case s.Mode == "always_on":
+		p.Reason = ReasonAlwaysOn
+	case !p.Suspension.Eligible:
+		p.Reason = p.Suspension.Reason
+	case p.Policy == nil && len(p.Suspension.Warnings) != 0:
+		p.Reason = ReasonRouteRequiresResident
+	default:
+		p.Eligible = true
+		p.Warnings = p.Suspension.Warnings
+		p.EffectivePolicy = s.IdleTimeout.String()
+		if p.Policy != nil {
+			duration, _ := time.ParseDuration(*p.Policy) // settings 已校验，只规范化显示形式。
+			p.EffectivePolicy = duration.String()
+		}
+	}
+	return p
+}
+
+// residentRoute 返回要求组件常驻的路由类别，其他路由返回空串。
+func residentRoute(route *pb.RouteDescriptor) string {
+	switch route.GetKind() {
+	case pb.RouteKind_ROUTE_KIND_HTTP:
+		return "HTTP"
+	case pb.RouteKind_ROUTE_KIND_HOOK:
+		return "Hook"
+	case pb.RouteKind_ROUTE_KIND_BUS_SUBSCRIPTION:
+		return "Bus subscription"
+	case pb.RouteKind_ROUTE_KIND_COMMAND:
+		if route.GetCommand().GetMatch() == pb.CommandMatch_COMMAND_MATCH_RAW {
+			return "Raw"
+		}
+	case pb.RouteKind_ROUTE_KIND_EVENT:
+		event := route.GetEvent()
+		for _, name := range event.GetEventTypeFilter() {
+			switch name {
+			case "button.clicked":
+			case "message.created", "message.edited", "message.deleted":
+				if event.GetMessageFilter() == nil {
+					return "unfiltered message event"
+				}
+			default:
+				return "continuous event listener"
+			}
+		}
+	}
+	return ""
+}

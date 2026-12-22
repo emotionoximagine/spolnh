@@ -1,0 +1,640 @@
+// Event、MessageChain/Segment、Send 与回执。
+syntax = "proto3";
+
+package alonabot.v1;
+
+import "alonabot/v1/errors.proto";
+import "alonabot/v1/identity.proto";
+import "alonabot/v1/media.proto";
+
+option go_package = "github.com/AlonaBot/AlonaBot/contracts/pb/alonabotv1";
+
+// ---------- Event ----------
+
+// EventSourceKind 列出事件的来源类别。
+enum EventSourceKind {
+  EVENT_SOURCE_KIND_UNSPECIFIED = 0;
+  EVENT_SOURCE_KIND_ADAPTER = 1;
+  EVENT_SOURCE_KIND_SCHEDULER = 2;
+}
+
+// ChatType 列出事件所在会话的类型。
+enum ChatType {
+  CHAT_TYPE_UNSPECIFIED = 0;
+  CHAT_TYPE_PRIVATE = 1;
+  CHAT_TYPE_GROUP = 2;
+  CHAT_TYPE_CHANNEL = 3;
+}
+
+// Event 描述 Core 标准化后的入站事件。
+// event_type 取值：message.created、message.edited、message.deleted、button.clicked、
+// member.joined、member.left、reaction.added、scheduled、bot.online、bot.offline、command.invoked，或 Adapter 声明的完整扩展事件名。
+// 标准类型与 event_payload 的分支一一对应，扩展类型使用 adapter_event 分支。
+message Event {
+  // Core 入站标准化时产生。
+  string event_id = 1;
+  // 事件类型，取值见上。
+  string event_type = 2;
+  // 事件来源类别。
+  EventSourceKind source_kind = 3;
+  // 事件发生时刻，UTC 毫秒。
+  int64 occurred_at_unix_ms = 4;
+  // 来源 Adapter 类型；非 Adapter 来源时 absent。
+  optional string adapter_id = 5;
+  // 来源 Adapter 实例；非 Adapter 来源时 absent。
+  optional string adapter_instance_id = 6;
+  // 收到事件的平台账号；非 Adapter 来源时 absent。
+  optional string account_id = 7;
+  // 事件所在的会话；不存在时 absent。
+  Target target = 8;
+  // 可信的触发者；平台未给出个人身份时 absent。
+  Actor actor = 9;
+  // 事件关联的平台消息（例如带按钮的原消息）；不存在时 absent。
+  PlatformMessage message = 10;
+  // 按事件类型区分的载荷。
+  EventPayload event_payload = 11;
+  // 来源实例公布的平台能力。
+  repeated Capability capabilities = 12;
+  // 平台原始载荷（JSON），只供诊断与平台特有用途。
+  bytes platform_payload = 13;
+  // 原平台事件标识。
+  optional string source_event_id = 14;
+  // 会话类型；没有 target 时必须为 UNSPECIFIED。
+  ChatType chat_type = 15;
+  // 会话显示名；没有 target 时必须 absent。
+  optional string chat_title = 16;
+}
+
+// PlatformMessage 描述一条已存在的平台消息。
+message PlatformMessage {
+  // 平台消息 ID。
+  string platform_message_id = 1;
+  // 消息内容。
+  MessageChain chain = 2;
+  // Telegram media_group_id；首发不聚合媒体组。
+  optional string media_group_id = 3;
+}
+
+// EventPayload 承载按事件类型区分的载荷；PreEventResult 只能改写它，不能改写 Event 的其余字段。
+message EventPayload {
+  // 与 Event.event_type 对应的分支。
+  oneof kind {
+    // message.created。
+    MessageCreatedPayload message_created = 1;
+    // message.edited。
+    MessageEditedPayload message_edited = 2;
+    // message.deleted。
+    MessageDeletedPayload message_deleted = 3;
+    // button.clicked。
+    ButtonClickedPayload button_clicked = 4;
+    // member.joined。
+    MemberPayload member_joined = 5;
+    // member.left。
+    MemberPayload member_left = 6;
+    // reaction.added。
+    ReactionAddedPayload reaction_added = 7;
+    // scheduled。
+    ScheduledPayload scheduled = 8;
+    // bot.online。
+    BotOnlinePayload bot_online = 9;
+    // bot.offline。
+    BotOfflinePayload bot_offline = 10;
+    // Adapter 声明的扩展事件。
+    AdapterEventPayload adapter_event = 11;
+    // Core 在命令调用结束或权限拒绝后生成。
+    CommandInvokedPayload command_invoked = 12;
+    // Core 完成手动菜单模式就绪后向相关插件发送。
+    CommandMenuReadyPayload command_menu_ready = 13;
+  }
+}
+
+// CommandMenuReadyPayload 通知插件可以接管实例或指定聊天的菜单。
+message CommandMenuReadyPayload {
+  string adapter_id = 1;
+  string adapter_instance_id = 2;
+  string account_id = 3;
+  // 空值表示实例就绪；非空表示已知聊天首次可用或重新获准。
+  // 类型:会话ID；账号级通知为空。
+  string chat_id = 4;
+}
+
+// CommandInvokedPayload 记录命令调用结果，不携带参数与聊天内容。
+message CommandInvokedPayload {
+  string plugin_id = 1;
+  string route_id = 2;
+  // 路径命令的生效规范名；文本匹配与 Raw 使用 route_id。
+  string command_name = 3;
+  // ok、error 或 denied。
+  string result = 4;
+  // Handler 调用耗时，单位为毫秒；权限拒绝时为 0。
+  uint64 duration_ms = 5;
+}
+
+// AdapterEventPayload 承载与 Adapter 注册声明一致的版本和 JSON 对象。
+message AdapterEventPayload {
+  uint32 version = 1;
+  string payload_json = 2;
+}
+
+// MessageCreatedPayload 承载新消息事件的载荷。
+message MessageCreatedPayload {
+  // 新消息的平台 ID。
+  string platform_message_id = 1;
+  // 新消息的内容。
+  MessageChain chain = 2;
+  // 私聊、回复或提及本机器人。
+  bool to_me = 3;
+}
+
+// MessageEditedPayload 承载消息被编辑事件的载荷。
+message MessageEditedPayload {
+  // 被编辑消息的平台 ID。
+  string platform_message_id = 1;
+  // 编辑后的内容。
+  MessageChain chain = 2;
+  // 平台未给出旧内容时 absent，不伪造原消息。
+  MessageChain old_chain = 3;
+}
+
+// MessageDeletedPayload 承载消息被删除事件的载荷。
+message MessageDeletedPayload {
+  // 被删除的平台消息 ID。
+  repeated string platform_message_ids = 1;
+}
+
+// ButtonClickedPayload 承载按钮点击事件的载荷；action_id/action_schema_version/value 属于 Core 验证的路由绑定，Hook 不可修改。
+message ButtonClickedPayload {
+  // 按钮绑定的 action，指向插件注册的 button.clicked 路由。
+  string action_id = 1;
+  // action 载荷的 Schema 版本。
+  uint32 action_schema_version = 2;
+  // 按 action Schema 校验的 JSON 文本。
+  string value = 3;
+  // 平台的回调 ID，用于确认与诊断。
+  string callback_query_id = 4;
+  // 带按钮的原消息 ID；平台未给出时 absent。
+  optional string origin_platform_message_id = 5;
+}
+
+// MemberPayload 承载成员加入或离开事件的载荷。
+message MemberPayload {
+  // 加入或离开的成员的平台用户 ID。
+  string member_external_user_id = 1;
+}
+
+// ReactionAddedPayload 承载添加回应事件的载荷。
+message ReactionAddedPayload {
+  // 被回应消息的平台 ID。
+  string platform_message_id = 1;
+  // 回应内容（例如 emoji）。
+  string reaction = 2;
+}
+
+// ScheduledPayload 承载定时任务事件的载荷；job_id/run_id 属于 Core 验证的来源绑定，Hook 不可修改。
+message ScheduledPayload {
+  // 插件声明的稳定任务 ID。
+  string job_id = 1;
+  // 本次运行的 ID。
+  string run_id = 2;
+  // 计划触发时刻，UTC 毫秒。
+  int64 scheduled_at_unix_ms = 3;
+  // 动态任务名；静态任务为空。
+  string task_name = 4;
+  // 动态实例键。
+  string task_key = 5;
+  // 创建时原样保存的 JSON 对象。
+  string task_payload_json = 6;
+}
+
+// ---------- MessageChain ----------
+
+// MessageChain 描述一次逻辑 Send 的有序片段。
+message MessageChain {
+  // 按顺序排列的片段。
+  repeated Segment segments = 1;
+}
+
+// Segment 描述消息链中的一个片段。
+message Segment {
+  // 片段内容，恰有一个分支。
+  oneof data {
+    // 文本。
+    TextSegment text = 1;
+    // 图片。
+    ImageSegment image = 2;
+    // 视频。
+    VideoSegment video = 3;
+    // 文件。
+    FileSegment file = 4;
+    // 提及用户。
+    MentionSegment mention = 5;
+    // 回复引用。
+    ReferenceSegment reference = 6;
+    // 按钮键盘。
+    ButtonsSegment buttons = 7;
+    // 合并转发。
+    ForwardSegment forward = 8;
+    // 由目标 Adapter 声明 Schema 的扩展片段。
+    ExtensionSegment extension = 9;
+    // 语音。
+    VoiceSegment voice = 10;
+    // 通用 CommonMark 与删除线。
+    MarkdownSegment markdown = 11;
+  }
+}
+
+// MarkdownSegment 承载通用 Markdown 正文。
+message MarkdownSegment {
+  string content = 1;
+}
+
+// TextSegment 描述一段文本。
+message TextSegment {
+  reserved 2;
+  reserved "format";
+  // 文本内容。
+  string text = 1;
+  // 富文本实体。
+  repeated TextEntity entities = 3;
+  // Core 渲染通用 Markdown 后保留的格式归属，供 Hook 往返及 Adapter 策略校验。
+  // 消息入口清除外部值；每次 Hook 后由 Core 从等值原文恢复，新增 Markdown 由 Core 重新渲染。
+  bool core_markdown = 4;
+}
+
+// EntityType 列出富文本实体的类型。
+enum EntityType {
+  ENTITY_TYPE_UNSPECIFIED = 0;
+  ENTITY_TYPE_BOLD = 1;
+  ENTITY_TYPE_ITALIC = 2;
+  ENTITY_TYPE_UNDERLINE = 3;
+  ENTITY_TYPE_STRIKETHROUGH = 4;
+  ENTITY_TYPE_SPOILER = 5;
+  ENTITY_TYPE_CODE = 6;
+  ENTITY_TYPE_PRE = 7;
+  ENTITY_TYPE_TEXT_LINK = 8;
+  ENTITY_TYPE_TEXT_MENTION = 9;
+}
+
+// TextEntity 描述一个富文本实体；偏移以 UTF-16 码元计，相对本 text，必须落在完整字符边界。
+message TextEntity {
+  // 实体类型。
+  EntityType type = 1;
+  // 起始偏移（UTF-16 码元）。
+  uint32 offset_utf16 = 2;
+  // 长度（UTF-16 码元）。
+  uint32 length_utf16 = 3;
+  // TEXT_LINK 的链接地址。
+  optional string url = 4;
+  // PRE 的代码语言。
+  optional string language = 5;
+  // TEXT_MENTION 提及的平台用户 ID。
+  optional string external_user_id = 6;
+}
+
+// MediaSource 描述媒体来源；platform_file 只由 Core 发往 Adapter。
+message MediaSource {
+  // Core 根据受管媒体元数据填写；插件提交的 MIME 不作为可信来源。
+  string mime = 6;
+  // 媒体来源，恰有一个分支。
+  oneof source {
+    // 已提交 MediaRef 的 token。
+    string media_ref = 1;
+    // 入站媒体描述符，发送时由 Core 准备来源。
+    IncomingMedia incoming_ref = 2;
+    // 公网 HTTPS 地址，发送前验证。
+    string https_url = 3;
+    // 标准 base64，解码后为 1 B～1 MiB。
+    string inline_base64 = 4;
+    // Core 填写的来源实例平台文件标识，插件填写时拒绝。
+    string platform_file = 5;
+  }
+}
+
+// ImageSegment 描述一张图片。
+message ImageSegment {
+  // 图片来源。
+  MediaSource source = 1;
+  // 替代文本。
+  optional string alt = 2;
+  // 附带说明。
+  optional string caption = 3;
+}
+
+// VideoSegment 描述一段视频。
+message VideoSegment {
+  // 视频来源。
+  MediaSource source = 1;
+  // 时长（毫秒）；未知时 absent。
+  optional uint64 duration_ms = 2;
+  // 附带说明。
+  optional string caption = 3;
+}
+
+// VoiceSegment 描述一段语音。
+message VoiceSegment {
+  // 语音来源。
+  MediaSource source = 1;
+  // 时长（毫秒）；未知时 absent。
+  optional uint64 duration_ms = 2;
+  // 附带说明。
+  optional string caption = 3;
+}
+
+// FileSegment 描述一个文件。
+message FileSegment {
+  // 文件来源。
+  MediaSource source = 1;
+  // 无路径的展示名称，不作为宿主文件路径。
+  optional string filename = 2;
+  // MIME 类型；未知时 absent。
+  optional string mime = 3;
+  // 附带说明。
+  optional string caption = 4;
+}
+
+// MentionSegment 描述对一个用户的提及，按目标平台实例解释。
+message MentionSegment {
+  // 被提及用户的平台 ID。
+  string external_user_id = 1;
+  // 展示文本；缺省时由 Adapter 决定。
+  optional string display = 2;
+}
+
+// ReferenceSegment 表示回复某条消息；一条 Chain 最多一个。
+message ReferenceSegment {
+  // 被回复消息的平台 ID。
+  string original_platform_message_id = 1;
+  // 被回复消息所在的目标。
+  Target target = 2;
+  // 可选的入站原消息快照，须为同目标的内联 chain 且省略 platform_message_id；出站编码省略快照。
+  ForwardItem snapshot = 3;
+}
+
+// ButtonsSegment 描述按钮键盘；一条 Chain 最多一个。
+message ButtonsSegment {
+  // 按行排列的按钮。
+  repeated ButtonRow rows = 1;
+}
+
+// ButtonRow 描述键盘中的一行按钮。
+message ButtonRow {
+  // 本行的按钮。
+  repeated Button buttons = 1;
+}
+
+// Button 描述一个回调或链接按钮。
+message Button {
+  // 指向当前插件已注册的 button.clicked 路由。
+  string action_id = 1;
+  // 按钮上显示的文字。
+  string label = 2;
+  // 按该 action Schema 校验的 JSON 文本。
+  optional string value = 3;
+  // Core 填写的回调令牌；插件填写的值由 Core 清除。
+  optional string core_token = 4;
+  // 与 action_id 恰有一个，https 或 tg 绝对链接。
+  optional string url = 5;
+}
+
+// ForwardSegment 描述合并转发；仅平台明确支持合并转发时发送。
+message ForwardSegment {
+  // 被转发的条目。
+  repeated ForwardItem items = 1;
+  // 只在入站出现的平台合并转发标识。
+  optional string platform_forward_id = 2;
+}
+
+// ForwardItem 描述合并转发中的一条。
+message ForwardItem {
+  // 来源展示信息。
+  ForwardSource source = 1;
+  // 条目内容。
+  MessageChain chain = 2;
+  // 引用同一会话的已有消息，与 chain 恰有一个。
+  optional string platform_message_id = 3;
+  // UTC 毫秒，0 表示未知。
+  int64 occurred_at_unix_ms = 4;
+}
+
+// ForwardSource 描述转发条目的来源展示信息。
+message ForwardSource {
+  // 来源展示名。
+  optional string display_name = 1;
+  // 来源用户的平台 ID。
+  optional string external_user_id = 2;
+}
+
+// ---------- Send 与回执 ----------
+
+// SendRequest 描述 Core 的 Send 服务请求；to 缺省时使用调用链的默认 Target，没有则 NO_DEFAULT_TARGET。
+message SendRequest {
+  // 显式目标；缺省使用默认 Target。
+  Target to = 1;
+  // 要发送的消息链。
+  MessageChain chain = 2;
+  // 要求回执关联调用方原始片段；BeforeSend 非等值改链时在平台副作用前拒绝。
+  bool keep_segment_indexes = 3;
+  reserved "require_original_segment_indexes";
+  // 在可信原消息的会话套用回复配置；缺省时直接发送。
+  bool reply_config = 4;
+  // 提及可信调用中的消息发送者。
+  bool mention = 5;
+  // 引用可信调用中的原消息。
+  bool quote = 6;
+  // 显式添加在内容前的文本。
+  string prefix = 7;
+  // 文本超过此 Unicode 码点数时使用合并转发；零值不设置阈值。
+  int64 forward_threshold = 8;
+}
+
+// SendStatus 列出一次逻辑发送的整体状态。
+enum SendStatus {
+  SEND_STATUS_UNSPECIFIED = 0;
+  SEND_STATUS_ACCEPTED = 1;
+  SEND_STATUS_PARTIAL = 2;
+  SEND_STATUS_REJECTED = 3;
+  SEND_STATUS_UNKNOWN = 4;
+}
+
+// PartStatus 列出一次物理平台操作的状态。
+enum PartStatus {
+  PART_STATUS_UNSPECIFIED = 0;
+  PART_STATUS_ACCEPTED = 1;
+  PART_STATUS_REJECTED = 2;
+  PART_STATUS_UNKNOWN = 3;
+  // 前序操作失败后没有调用。
+  PART_STATUS_NOT_ATTEMPTED = 4;
+}
+
+// SendResult 描述一次逻辑发送的结果；出错时仍保留已确认的部分。
+message SendResult {
+  // 整体状态。
+  SendStatus status = 1;
+  // 实际已校验的目标；不跨实例猜测。
+  Target target = 2;
+  // 按物理发送与平台返回顺序保留所有已确认 ID；markup 更新不重复添加。
+  repeated string platform_message_ids = 3;
+  // 首个已确认的物理消息 ID；没有已确认消息时 absent。
+  optional string primary_platform_message_id = 4;
+  // 平台确实返回接受时间时才设置。
+  optional int64 provider_accepted_time_unix_ms = 5;
+  // 本次实际采用的已声明能力。
+  repeated Capability capabilities_used = 6;
+  // 各计划物理操作的明细，包含未尝试的部分。
+  repeated PartResult part_results = 7;
+}
+
+// PartResult 描述一次计划物理操作的结果。
+message PartResult {
+  // 操作序号，从 0 开始。
+  uint32 part_index = 1;
+  // 本操作对应的原 Chain 片段下标。
+  repeated uint32 segment_indexes = 2;
+  // 本操作的状态。
+  PartStatus status = 3;
+  // 本操作得到的已确认消息 ID；一次相册操作可有多个。
+  repeated string platform_message_ids = 4;
+  // 平台确认接受但没有可用 ID（例如 message_id=0）。
+  bool message_ids_unavailable = 5;
+  // 本操作失败时的安全错误。
+  ErrorInfo error = 6;
+}
+
+// BotOnlinePayload 记录 Core 已启动的实例账号。
+message BotOnlinePayload {
+  string adapter_id = 1;
+  string adapter_instance_id = 2;
+  string account_id = 3;
+  optional string account_display_name = 4;
+}
+
+// BotOfflineReason 标记实例离开运行状态的原因。
+enum BotOfflineReason {
+  BOT_OFFLINE_REASON_UNSPECIFIED = 0;
+  BOT_OFFLINE_REASON_STOPPED = 1;
+  BOT_OFFLINE_REASON_ADAPTER_EXITED = 2;
+  BOT_OFFLINE_REASON_INSTANCE_FAILED = 3;
+}
+
+// BotOfflinePayload 记录实例离线原因；safe_error 仅在 INSTANCE_FAILED 时设置。
+message BotOfflinePayload {
+  string adapter_id = 1;
+  string adapter_instance_id = 2;
+  string account_id = 3;
+  BotOfflineReason reason = 4;
+  ErrorInfo safe_error = 5;
+}
+
+// EditRequest 修改一条平台消息；to 缺省时使用调用链的默认 Target，响应为 SendResult。
+message EditRequest {
+  Target to = 1;
+  string platform_message_id = 2;
+  // 恰好一个 text 片段和至多一个 buttons 片段。
+  MessageChain chain = 3;
+}
+
+// ExtensionSegment 承载目标 Adapter 已声明的版本化片段及其 JSON 载荷。
+message ExtensionSegment {
+  // 目标 Adapter 的平台类型。
+  string adapter_id = 1;
+  // Adapter 注册声明中的扩展名称。
+  string name = 2;
+  // 注册声明中的扩展版本。
+  uint32 version = 3;
+  // 按该声明的 Schema 校验的 JSON 文本。
+  string payload_json = 4;
+}
+
+// DeleteRequest 按输入顺序撤回同一目标的 1～100 个消息 ID。
+message DeleteRequest {
+  Target to = 1;
+  repeated string platform_message_ids = 2;
+}
+
+// DeleteItemResult 保留单个输入 ID 的撤回状态与安全错误。
+message DeleteItemResult {
+  string platform_message_id = 1;
+  PartStatus status = 2;
+  ErrorInfo error = 3;
+}
+
+// DeleteResult 按输入顺序保留全部逐项结果，包括重复 ID 与未尝试项。
+message DeleteResult {
+  Target target = 1;
+  repeated DeleteItemResult items = 2;
+}
+
+// ReadNodesRequest 查询指定目标中的合并转发资源。
+message ReadNodesRequest {
+  Target to = 1;
+  ForwardSegment segment = 2;
+}
+// ReadNodesResponse 保留完整递归节点及部分结果。
+message ReadNodesResponse {
+  repeated ForwardItem items = 1;
+}
+
+// SupportStatus 区分已知支持、明确拒绝与缺少声明或元数据。
+enum SupportStatus {
+  // 缺少声明或决定组合的元数据；SDK 对外表示为 unknown。
+  SUPPORT_STATUS_UNSPECIFIED = 0;
+  // 已声明支持或本次可确定的预检通过。
+  SUPPORT_STATUS_SUPPORTED = 1;
+  // 已明确声明不支持或本次预检拒绝。
+  SUPPORT_STATUS_UNSUPPORTED = 2;
+}
+
+// MessageFormat 描述一种标准格式或版本化扩展载荷。
+message MessageFormat {
+  // 标准格式名或 Adapter 声明的完整扩展名。
+  string name = 1;
+  // 标准格式为 1；扩展使用其声明的载荷版本。
+  uint32 version = 2;
+  // 当前目标的声明状态；最终发送仍校验实际消息。
+  SupportStatus status = 3;
+  string description = 4;
+  // 标准格式描述消息工具的 part，扩展描述指定版本的原始 payload。
+  string schema_json = 5;
+  // 标准格式提供完整 send_message 参数，扩展提供原始 payload 对象。
+  string example_json = 6;
+  // SDK 媒体来源名；缺省表示来源支持情况未知。
+  repeated string sources = 7;
+  // 未声明时 absent；max 按 unit 指定的单位计量。
+  TextLimit text_limit = 8;
+  // 按钮标签限制，未声明时 absent，与回调令牌长度无关。
+  TextLimit button_label_limit = 9;
+  // 扩展所属 Adapter；标准格式可省略。
+  string adapter_id = 10;
+}
+
+// MessageCombination 描述格式的编排约束及完整发送例子。
+message MessageCombination {
+  // 可在预检错误中引用的稳定规则名。
+  string name = 1;
+  // 本规则涉及的标准格式名或完整扩展名。
+  repeated string formats = 2;
+  // 编排限制的说明；具体检查由 Adapter 实现。
+  string description = 3;
+  // 可直接提交 send_message 的完整 JSON 对象。
+  string example_json = 4;
+}
+
+// MessageDescription 返回当前实例的出站格式、扩展与组合声明。
+message MessageDescription {
+  // 当前实例的标准格式声明；SDK 为未声明项补 unknown。
+  repeated MessageFormat formats = 1;
+  // 按完整名称与载荷版本区分的扩展声明。
+  repeated MessageFormat extensions = 2;
+  repeated MessageCombination combinations = 3;
+}
+
+// DescribeMessageRequest 按目标查询出站描述。
+message DescribeMessageRequest {
+  // 省略时使用可信父目标；独立调用须显式提供。
+  Target to = 1;
+}
+
+// CheckMessageResponse 保留预检状态，可以与具体错误同时返回。
+message CheckMessageResponse {
+  SupportStatus status = 1;
+}

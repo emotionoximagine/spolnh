@@ -1,0 +1,5 @@
+# 本文件提供技能选择界面的名称、简述及入口提示。
+interface:
+  display_name: "AlonaBot 注释"
+  short_description: "检查包文档、导出声明、私有调用契约和多阶段流程注释。"
+  default_prompt: "使用 $alonabot-code-commenting 完成本次 AlonaBot 项目任务。"

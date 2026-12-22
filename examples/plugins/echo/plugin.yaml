@@ -1,0 +1,9 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+# echo 示例的开发工程身份。
+id: echo
+name: Echo
+version: 0.1.0
+author: AlonaBot
+source: github.com/AlonaBot/AlonaBot
+role: plugin
+sleep_capable: true

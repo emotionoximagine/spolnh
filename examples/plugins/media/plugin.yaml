@@ -1,0 +1,8 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# media 示例的开发工程身份。
+id: media
+name: Media
+version: 0.1.0
+author: AlonaBot
+source: github.com/AlonaBot/AlonaBot
+role: plugin

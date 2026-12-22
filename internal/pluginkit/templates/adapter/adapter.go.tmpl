@@ -1,0 +1,26 @@
+package component
+
+import (
+	"context"
+
+	"github.com/AlonaBot/AlonaBot/sdk/adapter"
+	"github.com/AlonaBot/AlonaBot/sdk/errcode"
+)
+
+type instance struct{ account adapter.Account }
+
+// New 创建 Adapter。SDK 由 Start 的返回值推断账号类型。
+func New() adapter.Adapter[*instance] {
+	return adapter.New(adapter.Namespace({{printf "%q" .AdapterID}}), Start)
+}
+
+// Start 用 ctx.Config().Bind 读取本账号配置，连接平台并核对账号 ID。
+func Start(ctx *adapter.Context) (*instance, error) {
+	return nil, errcode.Unsupported.New("implement platform instance startup")
+}
+
+// Account 返回账号身份。
+func (i *instance) Account() adapter.Account { return i.account }
+
+// Stop 结束实例生命周期。
+func (*instance) Stop(context.Context) error { return nil }

@@ -1,0 +1,23 @@
+package broker
+
+import (
+	"context"
+	"log/slog"
+
+	pb "github.com/AlonaBot/AlonaBot/contracts/pb/alonabotv1"
+	"github.com/AlonaBot/AlonaBot/internal/core/router"
+)
+
+// callable 按 [router.ServiceAccessible] 判断访问；未配置 Agent 解析时 allowlist 中的别名不授权任何插件。
+func (b *Broker) callable(ctx context.Context, spec *pb.ServiceSpec, caller, target string) (bool, *pb.ErrorInfo) {
+	agent := b.agent
+	if agent == nil {
+		agent = func(context.Context) (string, error) { return "", nil }
+	}
+	allowed, err := router.ServiceAccessible(ctx, spec, caller, target, agent)
+	if err != nil {
+		slog.Error("resolve agent failed", "error", err)
+		return false, &pb.ErrorInfo{Code: pb.ErrorCode_ERROR_CODE_INTERNAL, SafeMessage: "resolve agent failed"}
+	}
+	return allowed, nil
+}

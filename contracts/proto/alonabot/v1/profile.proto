@@ -1,0 +1,77 @@
+// 配置文件查询、指定、字段写入与覆盖集合下发载荷。
+syntax = "proto3";
+
+package alonabot.v1;
+
+option go_package = "github.com/AlonaBot/AlonaBot/contracts/pb/alonabotv1";
+
+// ProfileSummary 承载配置文件服务的摘要。
+message ProfileSummary {
+  string id = 1;
+  string name = 2;
+  uint64 sessions = 3;
+}
+
+// ProfileListRequest 承载配置文件服务的输入。
+message ProfileListRequest {
+}
+
+// ProfileListResponse 承载配置文件服务的结果。
+message ProfileListResponse {
+  repeated ProfileSummary profiles = 1;
+}
+
+// ProfileCurrentRequest 承载配置文件服务的输入。
+message ProfileCurrentRequest {
+}
+
+// ProfileCurrentResponse 承载配置文件服务的结果。
+message ProfileCurrentResponse {
+  ProfileSummary profile = 1;
+}
+
+// ProfileAssignRequest 承载配置文件服务的输入。
+message ProfileAssignRequest {
+  string profile_id = 1;
+}
+
+// ProfileAssignResponse 承载配置文件服务的结果。
+message ProfileAssignResponse {
+}
+
+// ProfileSetRequest 承载配置文件服务的输入。
+message ProfileSetRequest {
+  string path = 1;
+  string value_json = 2;
+}
+
+// ProfileSetResponse 承载配置文件服务的结果。
+message ProfileSetResponse {
+  ProfileSummary profile = 1;
+  bool reloading = 2;
+}
+
+// ProfileSetOverridesRequest 承载配置文件服务的输入。
+message ProfileSetOverridesRequest {
+  string profile_overrides_json = 1;
+}
+
+// ProfileSetOverridesResponse 承载配置文件服务的结果。
+message ProfileSetOverridesResponse {
+}
+
+// ProfileReplaceFieldRequest 供插件在管理页请求期间清空或替换自身 profile 字段的匹配值。
+message ProfileReplaceFieldRequest {
+  string path = 1;
+  string old_value_json = 2;
+  string new_value_json = 3;
+  string admin_grant = 4; // 经 Core 管理认证的私有 HTTP 请求凭证，请求结束即失效。
+}
+
+// ProfileReplaceFieldResponse 返回受影响的配置文件与基础/草稿配置更新标记。
+message ProfileReplaceFieldResponse {
+  repeated ProfileSummary updated_profiles = 1;
+  bool updated_base = 2;
+  bool updated_pending = 3;
+}
+
